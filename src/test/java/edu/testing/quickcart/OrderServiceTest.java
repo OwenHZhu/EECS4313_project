@@ -1,5 +1,6 @@
 package edu.testing.quickcart;
 
+import edu.testing.quickcart.infra.InMemoryInventory;
 import edu.testing.quickcart.model.*;
 import edu.testing.quickcart.service.*;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,6 +15,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -26,7 +28,8 @@ import static org.mockito.Mockito.*;
  * Test doubles and why:
  *  - PricingService : mocked, returns a fixed quote, so ordering tests are isolated from pricing logic.
  *  - PaymentGateway : mocked, so we can force approve/decline and verify the exact call.
- *  - InventoryService: stateful FAKE, so "inventory unchanged" is asserted as state.
+ *  - InventoryService: the real InMemoryInventory (infra), wrapped in a Mockito spy so
+ *                      "inventory unchanged" is asserted as state and reserve() calls can be verified.
  *                      A pure Mockito mock is used only for the call-ORDER test.
  *
  * NOTE: against the seeded implementation, the exact-stock and
@@ -42,20 +45,30 @@ class OrderServiceTest {
 
     private PricingService pricing;
     private PaymentGateway payment;
-    private FakeInventoryService inventory;
+    private InventoryService inventory;
     private OrderService service;
 
     @BeforeEach
     void setUp() {
         pricing = mock(PricingService.class);
         payment = mock(PaymentGateway.class);
-        inventory = new FakeInventoryService();
-        service = new OrderService(pricing, inventory, payment);
+        stock(Map.of());
         when(pricing.quote(any(), any(), any(), any(), any())).thenReturn(QUOTE);
         when(payment.authorize(any(), any())).thenReturn(true);
     }
 
     // ---------- helpers ----------
+
+    /** Fresh real inventory with the given stock, and a service wired to it. */
+    private Map<String, Integer> stock(Map<String, Integer> initial) {
+        inventory = spy(new InMemoryInventory(initial));
+        service = new OrderService(pricing, inventory, payment);
+        return initial;
+    }
+
+    private Map<String, Integer> snapshot(Map<String, Integer> ids) {
+        return ids.keySet().stream().collect(Collectors.toMap(id -> id, inventory::available));
+    }
 
     private static CartItem item(String id, int qty) {
         return new CartItem(new Product(id, "Product " + id, new BigDecimal("10.00")), qty);
@@ -66,8 +79,8 @@ class OrderServiceTest {
     }
 
     private void assertNoSideEffects(Map<String, Integer> initialStock) {
-        assertEquals(initialStock, inventory.snapshot(), "inventory must be unchanged");
-        assertTrue(inventory.reservations().isEmpty(), "no reserve() may have happened");
+        assertEquals(initialStock, snapshot(initialStock), "inventory must be unchanged");
+        verify(inventory, never()).reserve(anyString(), anyInt()); // no reserve() may have happened
     }
 
     // =====================================================================
@@ -91,8 +104,7 @@ class OrderServiceTest {
                 "10, 11, ACCEPTED"
         })
         void statusFollowsStockBoundary(int qty, int available, OrderResult.Status expected) {
-            inventory.withStock("P1", available);
-            Map<String, Integer> initial = inventory.snapshot();
+            Map<String, Integer> initial = stock(Map.of("P1", available));
 
             OrderResult result = place(List.of(item("P1", qty)));
 
@@ -132,8 +144,7 @@ class OrderServiceTest {
                 "2,  3,  OUT_OF_STOCK, both items short"
         })
         void anyShortItemBlocksWholeOrder(int stockA, int stockB, OrderResult.Status expected, String label) {
-            inventory.withStock("A", stockA).withStock("B", stockB);
-            Map<String, Integer> initial = inventory.snapshot();
+            Map<String, Integer> initial = stock(Map.of("A", stockA, "B", stockB));
 
             OrderResult result = place(List.of(item("A", 3), item("B", 4)));
 
@@ -157,8 +168,7 @@ class OrderServiceTest {
         @Test
         @DisplayName("declined payment -> PAYMENT_DECLINED and inventory unchanged")
         void declinedLeavesInventoryUnchanged() {
-            inventory.withStock("A", 10).withStock("B", 10);
-            Map<String, Integer> initial = inventory.snapshot();
+            Map<String, Integer> initial = stock(Map.of("A", 10, "B", 10));
             when(payment.authorize(any(), any())).thenReturn(false);
 
             OrderResult result = place(List.of(item("A", 3), item("B", 4)));
@@ -173,7 +183,7 @@ class OrderServiceTest {
         @Test
         @DisplayName("declined payment -> PAYMENT_DECLINED result carrying the quote (result only)")
         void declinedReturnsDeclinedResult() {
-            inventory.withStock("A", 10);
+            stock(Map.of("A", 10));
             when(payment.authorize(any(), any())).thenReturn(false);
 
             OrderResult result = place(List.of(item("A", 3)));
@@ -187,19 +197,22 @@ class OrderServiceTest {
         @Test
         @DisplayName("approved payment -> ACCEPTED and every item reserved with its exact quantity")
         void approvedReservesEveryItem() {
-            inventory.withStock("A", 10).withStock("B", 10);
+            Map<String, Integer> initial = stock(Map.of("A", 10, "B", 10));
 
             OrderResult result = place(List.of(item("A", 3), item("B", 4)));
 
             assertEquals(OrderResult.Status.ACCEPTED, result.status());
-            assertEquals(Map.of("A", 7, "B", 6), inventory.snapshot());
-            assertEquals(List.of("A:3", "B:4"), inventory.reservations());
+            assertEquals(Map.of("A", 7, "B", 6), snapshot(initial));
+            InOrder reserves = inOrder(inventory);
+            reserves.verify(inventory).reserve("A", 3);
+            reserves.verify(inventory).reserve("B", 4);
+            verify(inventory, times(2)).reserve(anyString(), anyInt());
         }
 
         @Test
         @DisplayName("authorize receives the customer id and the QUOTED total; result carries the quote")
         void authorizeGetsCustomerAndQuotedTotal() {
-            inventory.withStock("A", 10);
+            stock(Map.of("A", 10));
 
             OrderResult result = place(List.of(item("A", 1)));
 
@@ -218,11 +231,10 @@ class OrderServiceTest {
         @Test
         @DisplayName("state view: stock is still untouched at the moment authorize() runs")
         void stockUntouchedWhenPaymentIsAttempted() {
-            inventory.withStock("A", 10);
-            Map<String, Integer> initial = inventory.snapshot();
+            Map<String, Integer> initial = stock(Map.of("A", 10));
             AtomicReference<Map<String, Integer>> stockAtAuthorize = new AtomicReference<>();
             when(payment.authorize(any(), any())).thenAnswer(inv -> {
-                stockAtAuthorize.set(inventory.snapshot());
+                stockAtAuthorize.set(snapshot(initial));
                 return true;
             });
 
@@ -273,7 +285,7 @@ class OrderServiceTest {
         @Test
         @DisplayName("order inputs are passed to pricing unchanged")
         void passesAllArgumentsToPricing() {
-            inventory.withStock("A", 10);
+            stock(Map.of("A", 10));
             List<CartItem> items = List.of(item("A", 2));
             Coupon coupon = new Coupon("SAVE5", new BigDecimal("5.00"),
                     LocalDate.of(2026, 11, 1), LocalDate.of(2026, 12, 1));
@@ -286,8 +298,7 @@ class OrderServiceTest {
         @Test
         @DisplayName("pricing failure propagates and nothing else is touched")
         void pricingFailureStopsOrder() {
-            inventory.withStock("A", 10);
-            Map<String, Integer> initial = inventory.snapshot();
+            Map<String, Integer> initial = stock(Map.of("A", 10));
             when(pricing.quote(any(), any(), any(), any(), any()))
                     .thenThrow(new IllegalArgumentException("unsupported province: QC"));
 

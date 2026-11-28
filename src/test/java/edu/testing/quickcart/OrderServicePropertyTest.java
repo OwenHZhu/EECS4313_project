@@ -1,5 +1,6 @@
 package edu.testing.quickcart;
 
+import edu.testing.quickcart.infra.InMemoryInventory;
 import edu.testing.quickcart.model.*;
 import edu.testing.quickcart.service.*;
 import net.jqwik.api.ForAll;
@@ -10,10 +11,14 @@ import net.jqwik.api.constraints.Size;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.*;
 
 /**
  * Property-based tests for the ordering rules.
@@ -73,23 +78,30 @@ class OrderServicePropertyTest {
 
     // ---------- scenario construction ----------
 
-    private record Scenario(FakeInventoryService inventory, List<CartItem> items,
+    private record Scenario(InventoryService inventory, List<CartItem> items,
                             Map<String, Integer> initialStock, List<Integer> quantities) {}
 
     /** Distinct products P0..Pn-1; stock = max(0, quantity + delta). */
     private static Scenario scenario(List<Integer> quantities, List<Integer> deltas) {
         int n = Math.min(quantities.size(), deltas.size());
-        FakeInventoryService inventory = new FakeInventoryService();
+        Map<String, Integer> stock = new HashMap<>();
         List<CartItem> items = new ArrayList<>();
         List<Integer> qtys = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             String id = "P" + i;
             int qty = quantities.get(i);
-            inventory.withStock(id, Math.max(0, qty + deltas.get(i)));
+            stock.put(id, Math.max(0, qty + deltas.get(i)));
             items.add(new CartItem(new Product(id, "Product " + id, new BigDecimal("10.00")), qty));
             qtys.add(qty);
         }
-        return new Scenario(inventory, items, inventory.snapshot(), qtys);
+        // real infra inventory, spied so reserve() calls can be verified
+        return new Scenario(spy(new InMemoryInventory(stock)), items, Map.copyOf(stock), qtys);
+    }
+
+    private static Map<String, Integer> snapshot(Scenario s) {
+        Map<String, Integer> now = new HashMap<>();
+        s.initialStock().keySet().forEach(id -> now.put(id, s.inventory().available(id)));
+        return now;
     }
 
     private static OrderResult place(OrderService service, List<CartItem> items) {
@@ -118,7 +130,7 @@ class OrderServicePropertyTest {
         if (!sufficient) {
             assertEquals(OrderResult.Status.OUT_OF_STOCK, result.status());
             assertEquals(0, gateway.calls, "payment must not be attempted when any item is short");
-            assertEquals(s.initialStock(), s.inventory().snapshot(), "stock must not change");
+            assertEquals(s.initialStock(), snapshot(s), "stock must not change");
         } else {
             assertEquals(approve ? OrderResult.Status.ACCEPTED : OrderResult.Status.PAYMENT_DECLINED,
                     result.status());
@@ -135,8 +147,8 @@ class OrderServicePropertyTest {
 
         place(service, s.items());
 
-        assertEquals(s.initialStock(), s.inventory().snapshot());
-        assertTrue(s.inventory().reservations().isEmpty());
+        assertEquals(s.initialStock(), snapshot(s));
+        verify(s.inventory(), never()).reserve(anyString(), anyInt());
     }
 
     @Property(tries = 500)
