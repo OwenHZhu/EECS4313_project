@@ -30,12 +30,12 @@ This repository intentionally contains a small production codebase with imperfec
 
 | ID |           Characteristic           |                       Blocks                       |
 |:--:|:----------------------------------:|:--------------------------------------------------:|
-| C1 | Stock vs. requested qty (per item) | available < qty, available == qty, available > qty |
-| C2 | Number of items                    | 1, 2+                                              |
-| C3 | Which item is short (multi-item)   | none, first only, last only, several               |
-| C4 | Payment outcome                    | approved, declined                                 |
-| C5 | Quote preconditions                | valid, invalid (empty cart, unsupported province)  |
-| C6 | Same product on two lines          | no, yes                                            |
+| OC1 | Stock vs. requested qty (per item) | available < qty, available == qty, available > qty |
+| OC2 | Number of items                    | 1, 2+                                              |
+| OC3 | Which item is short (multi-item)   | none, first only, last only, several               |
+| OC4 | Payment outcome                    | approved, declined                                 |
+| OC5 | Quote preconditions                | valid, invalid (empty cart, unsupported province)  |
+| OC6 | Same product on two lines          | no, yes                                            |
 
 ## Decision table
 
