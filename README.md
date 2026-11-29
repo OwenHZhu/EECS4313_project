@@ -58,6 +58,7 @@ Use verify(inventory, never()).reserve(...) for R1 and R3. Don't use verifyNoInt
 - Payment is stubbed or mocked to force a decline and verify amount.
 - Inventory is best as a stateful in-memory fake. It lets us assert "inventory unchanged" as state, not just call counts. We can also make the payment stub snapshot the fake's stock when authorize is called, which shows directly whether reservation happened before payment.
 - Pricing can be mocked to return a fixed OrderQuote, which isolates our ordering tests from the pricing work done by our partner. PricingService is a non-final class, so Mockito can mock it.
+- InMemoryInventory is spied, one per test to make the "reserve on decline or out-of-stoc" check explicit.
 ### Integration test:
 - Use real PricingService + OrderService + the fake inventory and a stub payment. Assert that the amount sent to payment equals the real quote total. This tests the quote-to-payment handoff, which a mocked pricing service can't.
 ### Property-based candidates (jqwik):
