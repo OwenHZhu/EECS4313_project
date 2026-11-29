@@ -285,3 +285,88 @@ Overall, our suite has extensive coverage with one main risk.
 - The risk is when there is the same product on two lines in reserve(). Adding a test for this case would provide meaningful value, as opposed to constructor checks which would not. 
 - OrderService and PricingService have 100% coverage but our tests still found 6 defects in them. The defects were only revealed by boundary values and assertions based on the specification.
 
+# 9. Defect Analysis and Reporting
+
+## Pricing Defect: Tax is not charged on shipping
+
+The location is in PricingService.java on line 44. Tax is calculated from merchandise only. 
+
+```java
+public OrderQuote quote(List<CartItem> items, CustomerTier tier, Coupon coupon,
+                            String province, LocalDate orderDate) {
+        Objects.requireNonNull(items); Objects.requireNonNull(tier);
+        Objects.requireNonNull(province); Objects.requireNonNull(orderDate);
+        if (items.isEmpty()) throw new IllegalArgumentException("cart must not be empty");
+
+        BigDecimal merchandise = BigDecimal.ZERO;
+        for (CartItem item : items) {
+            BigDecimal line = item.product().unitPrice().multiply(BigDecimal.valueOf(item.quantity()));
+            if (item.quantity() > 10) { // seeded boundary defect
+                line = line.multiply(BigDecimal.ONE.subtract(BULK_RATE));
+            }
+            merchandise = merchandise.add(line);
+        }
+
+        if (tier == CustomerTier.GOLD) {
+            merchandise = merchandise.multiply(BigDecimal.ONE.subtract(GOLD_RATE));
+        }
+
+        if (coupon != null && isActive(coupon, orderDate)
+                && merchandise.compareTo(COUPON_MINIMUM) >= 0) {
+            merchandise = merchandise.subtract(coupon.amountOff());
+            if (merchandise.signum() < 0) merchandise = BigDecimal.ZERO;
+        }
+
+        BigDecimal shipping = merchandise.compareTo(FREE_SHIPPING_THRESHOLD) > 0
+                ? BigDecimal.ZERO : SHIPPING; // seeded threshold defect
+
+        BigDecimal taxRate = taxRateFor(province);
+        BigDecimal tax = merchandise.multiply(taxRate).setScale(2, RoundingMode.HALF_UP); // seeded tax-base defect
+        merchandise = merchandise.setScale(2, RoundingMode.HALF_UP);
+        shipping = shipping.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal total = merchandise.add(shipping).add(tax).setScale(2, RoundingMode.HALF_UP);
+        return new OrderQuote(merchandise, shipping, tax, total);
+    }
+```
+This line is faulty. It only multiplies the merchandise by tax rate, instead of merchandise + shipping
+```java
+BigDecimal tax = merchandise.multiply(taxRate).setScale(2, RoundingMode.HALF_UP); // seeded tax-base defect
+```   
+
+#### Relevant requirement
+Pricing rule 7: Tax is applied to **discounted merchandise plus shipping**. Rates: ON 13%, BC 12%, AB 5%.
+
+#### Reproduction/Steps to reproduce
+1. Create a cart with 1 item and call PricingService.quote() with inputs below
+2. Check the tax and total in the returned quote
+
+#### Inputs/steps
+- Item price $20.00, qty 1
+- Tier STANDARD, no coupon
+- Province ON, date 2026-11-15
+- This is decision table R1
+- quote 1 item at $20.00, qty 1, STANDARD, no coupon, ON, 2026-11-15 (decision table R1)
+
+#### Expected behaviour vs actual behaviour
+
+|          | Merchandise | Shipping | Tax                          | Total |
+|----------|-------------|----------|------------------------------|-------|
+| Expected | 20.00       | 8.99     | (20.00 + 8.99) x 0.13 = 3.77 | 32.76 |
+| Actual   | 20.00       | 8.99     | (20.00 x 0.13) = 2.60        | 31.59 |
+
+#### Automated test or other evidence
+
+PricingServiceTest decision table R1 fails
+
+Using command: mvn test -Dtest='PricingServiceTest#decisionTableRule'
+
+```console
+[ERROR]   PricingServiceTest.decisionTableRule:40 Multiple Failures (2 failures)
+        org.opentest4j.AssertionFailedError: tax ==> expected: <3.77> but was: <2.60>
+        org.opentest4j.AssertionFailedError: total ==> expected: <32.76> but was: <31.59>
+```
+The expected values 3.77 and 32.76 match row R1
+
+#### Potential impact and severity
+
+HIGH impact and HIGH severity because every order under $100 pays shipping, so tax is being undercollected, and the customer sees the wrong total.
