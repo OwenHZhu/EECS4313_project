@@ -47,7 +47,7 @@ This repository intentionally contains a small production codebase with imperfec
 
 ## Methodology
 Boundary value testing: use it for C1. The stock check is a relational comparison, so this is where off-by-one defects live.
-All-combinations (ACoC) over BCC: the ordering space is tiny (stock outcome × payment outcome, which gives the three rules above). 
+All-combinations (ACoC) over BCC: the ordering space is tiny (stock outcome × payment outcome, which gives the three rules above).
 
 Base choice would add nothing. Use ACoC on C1 × C4 at the boundary, and base choice only if you add C2, C3 and C6.
 Interaction and state-based assertions: these are the main oracle, because the rules are about side effects.
@@ -58,7 +58,7 @@ Use verify(inventory, never()).reserve(...) for R1 and R3. Don't use verifyNoInt
 - Payment is stubbed or mocked to force a decline and verify amount.
 - Inventory is best as a stateful in-memory fake. It lets us assert "inventory unchanged" as state, not just call counts. We can also make the payment stub snapshot the fake's stock when authorize is called, which shows directly whether reservation happened before payment.
 - Pricing can be mocked to return a fixed OrderQuote, which isolates our ordering tests from the pricing work done by our partner. PricingService is a non-final class, so Mockito can mock it.
-### Integration test: 
+### Integration test:
 - Use real PricingService + OrderService + the fake inventory and a stub payment. Assert that the amount sent to payment equals the real quote total. This tests the quote-to-payment handoff, which a mocked pricing service can't.
 ### Property-based candidates (jqwik):
 - For any stock/qty pair, OUT_OF_STOCK holds iff available < qty, and no reserve occurs.
@@ -88,34 +88,34 @@ Use verify(inventory, never()).reserve(...) for R1 and R3. Don't use verifyNoInt
 
 Characteristics
 - C1: is a line Bulk?
-  - b1: 1 <= line quantity < 10
-  - b2: line quantity >= 10
+    - b1: 1 <= line quantity < 10
+    - b2: line quantity >= 10
 - C2: does customer have GOLD?
-  - b1: tier == CustomerTier.GOLD
-  - b2: tier == CustomerTier.STANDARD
+    - b1: tier == CustomerTier.GOLD
+    - b2: tier == CustomerTier.STANDARD
 - C3: is coupon active in regards to date?
-  - b1: start date <= order date <= end date
-  - b2: order date before start date
-  - b3: order date after end date
-  - b4: no coupon
+    - b1: start date <= order date <= end date
+    - b2: order date before start date
+    - b3: order date after end date
+    - b4: no coupon
 - C4: is discounted merchandise at least $50.00?
-  - b1: < $50.00
-  - b2: >= $50.00 
+    - b1: < $50.00
+    - b2: >= $50.00
 - C5: is merchandise negative or positive?
-  - b1: coupon amount <= merchandise
-  - b2: coupon amount > merchandise
+    - b1: coupon amount <= merchandise
+    - b2: coupon amount > merchandise
 - C6: is discounted merchandise $100.00 or more for shipping cost change?
-  - b1: merchandise < $100.00
-  - b2: merchandise >= $100.00
+    - b1: merchandise < $100.00
+    - b2: merchandise >= $100.00
 - C7: Which tax is applied based on province?
-  - b1: ON
-  - b2: BC
-  - b3: AB
-  - b4: unsupported
+    - b1: ON
+    - b2: BC
+    - b3: AB
+    - b4: unsupported
 - C8: how many lines are in the cart?
-  - b1: empty cart
-  - b2: one line
-  - b3: multiple lines
+    - b1: empty cart
+    - b2: one line
+    - b3: multiple lines
 
 
 ## Decision Table
@@ -166,9 +166,9 @@ Decision tables test the combinations of blocks that depend on each other. We ha
 | T5   | **[]**                    | STANDARD | NULL   | ON       | 2026-11-25 | IllegalArgumentException               |
 | T6   | **$15.00 X 1, $5.00 X 1** | STANDARD | NULL   | ON       | 2026-11-25 | (20.00,8.99,3.77,32.76)                |
 
-Independent blocks are tested with BCC to check that they individually work. We have 6 tests to check. 
+Independent blocks are tested with BCC to check that they individually work. We have 6 tests to check.
 
-## BVT 
+## BVT
 | Test | Boundary              | Value            | items       | tier     | coupon           | province | orderDate      | Expected (merch, shipping, tax, total) |
 |------|-----------------------|------------------|-------------|----------|------------------|----------|----------------|----------------------------------------|
 | B1   | Bulk qty >= 10        | 9                | $5.00 X 9   | STANDARD | NULL             | ON       | 2026-11-15     | (45.00,8.99,7.02,61.01)                |
@@ -217,12 +217,12 @@ Use decisionTableRule or bccProvince instead of boundary for the other two
 ![JaCoCo coverage for the service package](evidence/coverage/image.png)
 - Instruction and branch coverage is 100 percent
 - OrderService and PricingService have full branch coverage
-	- OrderResult record and OrderResult.Status enum are both covered. 
+    - OrderResult record and OrderResult.Status enum are both covered.
 - 100% coverage does not mean correct. Our failing tests found 4 defects in PricingService and 2 in OrderService, even though those lines are all covered
 - The defects were found by boundary values and assertions to match the spec, not by coverage
 ## edu.testing.quickcart.infra
 ![JaCoCo coverage for InMemoryInventory](evidence/coverage/image-1.png)
-- InMemoryInventory: missing 2 of 4 branches and 5 of 45 instructions in reserve(), 
+- InMemoryInventory: missing 2 of 4 branches and 5 of 45 instructions in reserve(),
 ```java
 if (quantity <= 0 || current < quantity) throw new IllegalArgumentException("cannot reserve");
 ```
@@ -231,18 +231,18 @@ Neither true outcome happens in our tests, so reserve() never throws
 quantity <= 0 can't be reached through OrderService because CartItem's constructor stops it first
 ```java
 public CartItem {
-	Objects.requireNonNull(product);
-	if (quantity <= 0) throw new IllegalArgumentException("quantity must be positive");
+    Objects.requireNonNull(product);
+    if (quantity <= 0) throw new IllegalArgumentException("quantity must be positive");
 }
 ```
 
 current < quantity can be reached through OrderService but no test does it. OrderService checks stock one line at a time
 ```java
 for (CartItem item : items) {
-	if (inventory.available(item.product().id()) <= item.quantity()) { // seeded exact-stock defect
-	return new OrderResult(OrderResult.Status.OUT_OF_STOCK, quote, "Insufficient stock");
+        if (inventory.available(item.product().id()) <= item.quantity()) { // seeded exact-stock defect
+        return new OrderResult(OrderResult.Status.OUT_OF_STOCK, quote, "Insufficient stock");
 	}
-}
+            }
 ```
 
 - If the same product is on two lines, like 3 + 3 with 5 in stock, each line passes the check by itself since 5 > 3
@@ -259,7 +259,7 @@ CustomerTier.java is an enum and fully covered (STANDARD, GOLD)
 
 ![JaCoCo coverage for CartItem](evidence/coverage/image-3.png)
 - CartItem(Product, int) is not covered fully, missing 1 of 2 branches and 5 of 19 instructions
-	- the missed branch is the rejection in the constructor:
+    - the missed branch is the rejection in the constructor:
 ```java
 if (quantity <= 0) throw new IllegalArgumentException("quantity must be positive");
 ```
@@ -268,65 +268,65 @@ if (quantity <= 0) throw new IllegalArgumentException("quantity must be positive
 
 ![JaCoCo coverage for Coupon](evidence/coverage/image-4.png)
 - Coupon(String, BigDecimal, LocalDate, LocalDate) is not covered fully, missing 3 of 6 branches and 15 of 52 instructions
-	- The missed branches are the three rejections in the constructor (if statements)
+    - The missed branches are the three rejections in the constructor (if statements)
 - Every test builds a valid coupon so none of these throws happen
 - None of the if statements cover what is described in the spec, they act as defensive checks
 
 ![JaCoCo coverage for Product](evidence/coverage/image-5.png)
 - Product(String, String, BigDecimal) is not covered fully, missing 3 of 6 branches and 10 of 40 instructions
-	- The missed branches are the yellow if statements: the rejections in the constructor
-	- Line 7 misses 2 of 4 branches: every test uses a real id and name
-	- Line 8 misses 1 of 2 branches: no test uses a negative price
-	- negative price check enforces a spec input constraint, which was out of scope for our testing
+    - The missed branches are the yellow if statements: the rejections in the constructor
+    - Line 7 misses 2 of 4 branches: every test uses a real id and name
+    - Line 8 misses 1 of 2 branches: no test uses a negative price
+    - negative price check enforces a spec input constraint, which was out of scope for our testing
 
 
-Overall, our suite has extensive coverage with one main risk. 
-- Where the system lacks coverage is mostly constructor input validation, which is either out of scope or not in the spec. 
-- The risk is when there is the same product on two lines in reserve(). Adding a test for this case would provide meaningful value, as opposed to constructor checks which would not. 
+Overall, our suite has extensive coverage with one main risk.
+- Where the system lacks coverage is mostly constructor input validation, which is either out of scope or not in the spec.
+- The risk is when there is the same product on two lines in reserve(). Adding a test for this case would provide meaningful value, as opposed to constructor checks which would not.
 - OrderService and PricingService have 100% coverage but our tests still found 6 defects in them. The defects were only revealed by boundary values and assertions based on the specification.
 
 # 9. Defect Analysis and Reporting
 
 ## Pricing Defect: Tax is not charged on shipping
 
-The location is in PricingService.java on line 44. Tax is calculated from merchandise only. 
+The location is in PricingService.java on line 44. Tax is calculated from merchandise only.
 
 ```java
 public OrderQuote quote(List<CartItem> items, CustomerTier tier, Coupon coupon,
-                            String province, LocalDate orderDate) {
-        Objects.requireNonNull(items); Objects.requireNonNull(tier);
-        Objects.requireNonNull(province); Objects.requireNonNull(orderDate);
-        if (items.isEmpty()) throw new IllegalArgumentException("cart must not be empty");
+                        String province, LocalDate orderDate) {
+    Objects.requireNonNull(items); Objects.requireNonNull(tier);
+    Objects.requireNonNull(province); Objects.requireNonNull(orderDate);
+    if (items.isEmpty()) throw new IllegalArgumentException("cart must not be empty");
 
-        BigDecimal merchandise = BigDecimal.ZERO;
-        for (CartItem item : items) {
-            BigDecimal line = item.product().unitPrice().multiply(BigDecimal.valueOf(item.quantity()));
-            if (item.quantity() > 10) { // seeded boundary defect
-                line = line.multiply(BigDecimal.ONE.subtract(BULK_RATE));
-            }
-            merchandise = merchandise.add(line);
+    BigDecimal merchandise = BigDecimal.ZERO;
+    for (CartItem item : items) {
+        BigDecimal line = item.product().unitPrice().multiply(BigDecimal.valueOf(item.quantity()));
+        if (item.quantity() > 10) { // seeded boundary defect
+            line = line.multiply(BigDecimal.ONE.subtract(BULK_RATE));
         }
-
-        if (tier == CustomerTier.GOLD) {
-            merchandise = merchandise.multiply(BigDecimal.ONE.subtract(GOLD_RATE));
-        }
-
-        if (coupon != null && isActive(coupon, orderDate)
-                && merchandise.compareTo(COUPON_MINIMUM) >= 0) {
-            merchandise = merchandise.subtract(coupon.amountOff());
-            if (merchandise.signum() < 0) merchandise = BigDecimal.ZERO;
-        }
-
-        BigDecimal shipping = merchandise.compareTo(FREE_SHIPPING_THRESHOLD) > 0
-                ? BigDecimal.ZERO : SHIPPING; // seeded threshold defect
-
-        BigDecimal taxRate = taxRateFor(province);
-        BigDecimal tax = merchandise.multiply(taxRate).setScale(2, RoundingMode.HALF_UP); // seeded tax-base defect
-        merchandise = merchandise.setScale(2, RoundingMode.HALF_UP);
-        shipping = shipping.setScale(2, RoundingMode.HALF_UP);
-        BigDecimal total = merchandise.add(shipping).add(tax).setScale(2, RoundingMode.HALF_UP);
-        return new OrderQuote(merchandise, shipping, tax, total);
+        merchandise = merchandise.add(line);
     }
+
+    if (tier == CustomerTier.GOLD) {
+        merchandise = merchandise.multiply(BigDecimal.ONE.subtract(GOLD_RATE));
+    }
+
+    if (coupon != null && isActive(coupon, orderDate)
+            && merchandise.compareTo(COUPON_MINIMUM) >= 0) {
+        merchandise = merchandise.subtract(coupon.amountOff());
+        if (merchandise.signum() < 0) merchandise = BigDecimal.ZERO;
+    }
+
+    BigDecimal shipping = merchandise.compareTo(FREE_SHIPPING_THRESHOLD) > 0
+            ? BigDecimal.ZERO : SHIPPING; // seeded threshold defect
+
+    BigDecimal taxRate = taxRateFor(province);
+    BigDecimal tax = merchandise.multiply(taxRate).setScale(2, RoundingMode.HALF_UP); // seeded tax-base defect
+    merchandise = merchandise.setScale(2, RoundingMode.HALF_UP);
+    shipping = shipping.setScale(2, RoundingMode.HALF_UP);
+    BigDecimal total = merchandise.add(shipping).add(tax).setScale(2, RoundingMode.HALF_UP);
+    return new OrderQuote(merchandise, shipping, tax, total);
+}
 ```
 This line is faulty. It only multiplies the merchandise by tax rate, instead of merchandise + shipping
 ```java
@@ -370,3 +370,64 @@ The expected values 3.77 and 32.76 match row R1
 #### Potential impact and severity
 
 HIGH impact and HIGH severity because every order under $100 pays shipping, so tax is being undercollected, and the customer sees the wrong total.
+
+## Ordering Defect: Inventory is reserved before payment is authorized
+
+The defect is in `OrderService.placeOrder`, line 29-35. Every cart line is reserved **before** `payment.authorize(...)` is called. When the payment is then declined, the method returns `PAYMENT_DECLINED` but never releases the stock it already took.
+
+```java
+// seeded transactional-order defect: inventory should not change until payment succeeds
+for (CartItem item : items) inventory.reserve(item.product().id(), item.quantity());
+
+boolean approved = payment.authorize(customerId, quote.total());
+if (!approved) {
+        return new OrderResult(OrderResult.Status.PAYMENT_DECLINED, quote, "Payment declined");
+}
+```
+The `reserve` loop should come after the `if (!approved)` check.
+
+#### Relevant requirement
+Ordering rule 4: Inventory is reserved **only after payment authorization succeeds**.
+Ordering rule 5: If payment is declined, inventory must remain unchanged.
+
+#### Reproduction/Steps to reproduce
+1. Build an `InMemoryInventory` with stock `A = 50`.
+2. Use the real `PricingService` and a `PaymentGateway` that declines every payment.
+3. Call `OrderService.placeOrder` with the inputs below.
+4. Check the result status and read the stock back with `available("A")`.
+
+#### Inputs/steps
+- 1 item `A` at $20.00, qty 3 (stock is sufficient)
+- Tier STANDARD, no coupon, province ON
+- Payment gateway returns `false` (declined)
+- This is decision table R3 / concrete case T7
+
+#### Expected behaviour vs actual behaviour
+
+|          | Status           | Stock of A after the call | `reserve` called? |
+|----------|------------------|---------------------------|-------------------|
+| Expected | PAYMENT_DECLINED | 50 (unchanged)            | No                |
+| Actual   | PAYMENT_DECLINED | 47                        | Yes, `reserve("A", 3)` before `authorize` |
+
+The status is correct, so a test that only checks the returned status would miss this defect. It shows up only when the test also checks the inventory state or the call order.
+
+#### Automated test or other evidence
+
+`OrderServiceIntegrationTest.declinedPaymentEndToEnd` fails (real `PricingService` + real `InMemoryInventory`, mocked payment):
+
+Using command: mvn test -Dtest='OrderServiceIntegrationTest#declinedPaymentEndToEnd'
+
+```console
+[ERROR]   OrderServiceIntegrationTest.declinedPaymentEndToEnd:122 expected: <{A=50}> but was: <{A=47}>
+```
+
+The same defect is confirmed by three different kinds of oracle:
+- **State inside the payment call:** `OrderServiceTest$Sequencing.stockUntouchedWhenPaymentIsAttempted` reads stock from inside `authorize` and finds it already reduced: `expected: <{A=10}> but was: <{A=7}>`.
+- **Interaction order:** `Sequencing.authorizeBeforeReserve` (Mockito `InOrder`) and `Sequencing.declinedNeverReserves` (`reserve("A", 3)` was invoked).
+- **Property (jqwik):** `OrderServicePropertyTest.declinedPaymentNeverChangesInventory`, shrunk counterexample qty `[1]`, stock 2: `expected: <{P0=2}> but was: <{P0=1}>`.
+
+All six D2 tests are listed in `ORDERING_TEST_EVIDENCE.md` §9.
+
+#### Potential impact and severity
+
+HIGH impact and HIGH severity. Every declined checkout permanently removes sellable stock, so items show as out of stock while still on the shelf, and customers can be blocked from buying them. If `authorize` throws (timeout, gateway error) instead of returning `false`, the stock is lost with no order at all. Nothing in the system releases these reservations.
