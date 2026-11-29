@@ -23,6 +23,7 @@ This repository intentionally contains a small production codebase with imperfec
 - Add your own tests under `src/test/java`.
 - Keep evidence needed for the final video/report in the repository.
 
+# 4. Part A, B, and C
 ## Testing Strategy (Ordering Section)
 
 ## Characteristics and Blocks
@@ -200,3 +201,87 @@ To run only one of the three test groups (decision table, BCC or BVT) add the me
 - `mvn test -Dtest=PricingServiceTest#boundary`
 
 Use decisionTableRule or bccProvince instead of boundary for the other two
+
+
+
+# 5. Coverage Analysis
+
+- 93% instruction coverage (35 of 522 instructions missed)
+- 82% branch coverage (9 of 52 branches missed)
+- 100% line coverage (0 of 77 lines missed)
+- every line runs but 9 branches are still missed, so 100% line coverage doesn't mean 100% branch coverage
+
+![JaCoCo summary for all packages](evidence/coverage/jacoco-summary.png)
+
+## edu.testing.quickcart.service
+![JaCoCo coverage for the service package](evidence/coverage/image.png)
+- Instruction and branch coverage is 100 percent
+- OrderService and PricingService have full branch coverage
+	- OrderResult record and OrderResult.Status enum are both covered. 
+- 100% coverage does not mean correct. Our failing tests found 4 defects in PricingService and 2 in OrderService, even though those lines are all covered
+- The defects were found by boundary values and assertions to match the spec, not by coverage
+## edu.testing.quickcart.infra
+![JaCoCo coverage for InMemoryInventory](evidence/coverage/image-1.png)
+- InMemoryInventory: missing 2 of 4 branches and 5 of 45 instructions in reserve(), 
+```java
+if (quantity <= 0 || current < quantity) throw new IllegalArgumentException("cannot reserve");
+```
+Neither true outcome happens in our tests, so reserve() never throws
+
+quantity <= 0 can't be reached through OrderService because CartItem's constructor stops it first
+```java
+public CartItem {
+	Objects.requireNonNull(product);
+	if (quantity <= 0) throw new IllegalArgumentException("quantity must be positive");
+}
+```
+
+current < quantity can be reached through OrderService but no test does it. OrderService checks stock one line at a time
+```java
+for (CartItem item : items) {
+	if (inventory.available(item.product().id()) <= item.quantity()) { // seeded exact-stock defect
+	return new OrderResult(OrderResult.Status.OUT_OF_STOCK, quote, "Insufficient stock");
+	}
+}
+```
+
+- If the same product is on two lines, like 3 + 3 with 5 in stock, each line passes the check by itself since 5 > 3
+- The first reserve(3) leaves 2, then the second reserve(3) hits current < quantity and throws
+- The spec says this should be OUT_OF_STOCK since 6 is more than 5. Instead it throws an exception after the first line was already reserved
+- This is **ordering** C6 (same product on two lines), and we don't have a test for it resulting in a risk.
+
+## edu.testing.quickcart.model
+![JaCoCo coverage for the model package](evidence/coverage/image-2.png)
+30 of 141 missed instructions, 7 of 14 missed branches
+
+OrderQuote.java is a record and fully covered
+CustomerTier.java is an enum and fully covered (STANDARD, GOLD)
+
+![JaCoCo coverage for CartItem](evidence/coverage/image-3.png)
+- CartItem(Product, int) is not covered fully, missing 1 of 2 branches and 5 of 19 instructions
+	- the missed branch is the rejection in the constructor:
+```java
+if (quantity <= 0) throw new IllegalArgumentException("quantity must be positive");
+```
+- every test builds a CartItem with a positive quantity, so no throws happen
+- input constraints were out of scope for our testing so this branch was left uncovered on purpose
+
+![JaCoCo coverage for Coupon](evidence/coverage/image-4.png)
+- Coupon(String, BigDecimal, LocalDate, LocalDate) is not covered fully, missing 3 of 6 branches and 15 of 52 instructions
+	- The missed branches are the three rejections in the constructor (if statements)
+- Every test builds a valid coupon so none of these throws happen
+- None of the if statements cover what is described in the spec, they act as defensive checks
+
+![JaCoCo coverage for Product](evidence/coverage/image-5.png)
+- Product(String, String, BigDecimal) is not covered fully, missing 3 of 6 branches and 10 of 40 instructions
+	- The missed branches are the yellow if statements: the rejections in the constructor
+	- Line 7 misses 2 of 4 branches: every test uses a real id and name
+	- Line 8 misses 1 of 2 branches: no test uses a negative price
+	- negative price check enforces a spec input constraint, which was out of scope for our testing
+
+
+Overall, our suite has extensive coverage with one main risk. 
+- Where the system lacks coverage is mostly constructor input validation, which is either out of scope or not in the spec. 
+- The risk is when there is the same product on two lines in reserve(). Adding a test for this case would provide meaningful value, as opposed to constructor checks which would not. 
+- OrderService and PricingService have 100% coverage but our tests still found 6 defects in them. The defects were only revealed by boundary values and assertions based on the specification.
+
