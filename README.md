@@ -360,6 +360,19 @@ Mutation score is not the goal. Each surviving (or uncovered) mutant is put into
 3. **The last survivor is the defect, not a gap.** Killing `<=` → `<` now would need a test that agrees with D1, which would be a wrong test. 13/14 is the correct result for the code as supplied.
 4. **Interaction oracles matter.** The mutant that removes the `reserve` call (`OrderService` line 29) is killed only because the tests check the inventory spy and the stock state. Tests that check only the returned status would let it survive.
 
+# 7. Property-Based Testing
+
+## Property 2 - A declined payment leaves no trace.
+
+OrderServicePropertyTest tests that whatever the cart and stock levels, a declined payment never changes inventory and reserve() is never called according to specification 4 and 5.
+
+The property version makes a claim about the whole input space and lets jqwik look for a counterexample across it.
+
+- The input space covers every stock situation on purpose, since the property doesn't assume the order gets as far as payment.
+- The oracle is relational, not a stored value. The test compares inventory after the order with a snapshot taken before it.
+- Multi-item carts matter. The defect reserves stock in a loop over all items before calling payment, meaning a one-item example can't tell "nothing was reserved" aprt from "only some items were reserved". With 1-5 products, the property would also catch a half-done fix.
+
+
 # 9. Defect Analysis and Reporting
 
 ## Pricing Defect: Tax is not charged on shipping
