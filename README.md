@@ -681,3 +681,29 @@ All six D2 tests are listed in `ORDERING_TEST_EVIDENCE.md` §9.
 #### Potential impact and severity
 
 HIGH impact and HIGH severity. Every declined checkout permanently removes sellable stock, so items show as out of stock while still on the shelf, and customers can be blocked from buying them. If `authorize` throws (timeout, gateway error) instead of returning `false`, the stock is lost with no order at all. Nothing in the system releases these reservations.
+
+# 10. Overall Quality and Residual-Risk Assessment
+
+Overall the system is not ready. Our tests found 6 defects in the two service classes which handle money and stock. 
+
+## What gives us confidence
+- For PricingService we have comprehensive testing based on decision tables, BCC coverage, and boundary value testing
+- Each defect has a test for it. BVT covers the pricing defects
+- The AI found the same 6 defects on its own without seeded comment hints
+
+## Important weaknesses/uncertainties
+- 100% coverage does not mean correctness. PricingService and OrderService have full coverage but 6 defects
+- The 5 mutants were unable to be killed even with AI assistance
+
+## Strongest testing
+- PricingService: 100% instruction and branch coverage
+- Pricing boundaries are tested at, below, and above each boundary in the spec
+
+## Insufficiently tested
+- Same product on two lines through OrderService. reserve() is fully covered only by calling InMemoryInventory, instead of through OrderService. With 3 + 3 and 5 in stock, the order throws after the first line is already reserved instead of returning OUT_OF_STOCK
+- Many constructor input checks lacked tests
+
+## Additional testing to perform if time/resources were available
+- Add a OrderService test with the same product on two lines 
+- Add tests for all constructor checks
+
