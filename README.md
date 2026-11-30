@@ -690,6 +690,7 @@ Overall the system is not ready. Our tests found 6 defects in the two service cl
 - For PricingService we have comprehensive testing based on decision tables, BCC coverage, and boundary value testing
 - Each defect has a test for it. BVT covers the pricing defects
 - The AI found the same 6 defects on its own without seeded comment hints
+- Every property test matches the assumed defect according to the specifications
 
 ## Important weaknesses/uncertainties
 - 100% coverage does not mean correctness. PricingService and OrderService have full coverage but 6 defects
@@ -698,10 +699,12 @@ Overall the system is not ready. Our tests found 6 defects in the two service cl
 ## Strongest testing
 - PricingService: 100% instruction and branch coverage
 - Pricing boundaries are tested at, below, and above each boundary in the spec
+- Order of side effects (Ordering 4-5): checked three independent ways. This is the rule D2 breaks and a test that only checks the returned status cannot see it.
 
 ## Insufficiently tested
 - Same product on two lines through OrderService. reserve() is fully covered only by calling InMemoryInventory, instead of through OrderService. With 3 + 3 and 5 in stock, the order throws after the first line is already reserved instead of returning OUT_OF_STOCK
 - Many constructor input checks lacked tests
+- Duplicate product lines (OC6) not tested, meaning two lines for the same product each pass the per-line check. `reserve` then throws on the second line after the first has already taken 3. With D2, payment is never attempted and the stock is not released. The spec does not say whether lines should be merged. 
 
 ## Additional testing to perform if time/resources were available
 - Add a OrderService test with the same product on two lines 
