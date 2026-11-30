@@ -286,6 +286,80 @@ Overall, our suite has extensive coverage with one main risk.
 - The risk is when there is the same product on two lines in reserve(). Adding a test for this case would provide meaningful value, as opposed to constructor checks which would not.
 - OrderService and PricingService have 100% coverage but our tests still found 6 defects in them. The defects were only revealed by boundary values and assertions based on the specification.
 
+# 6. Mutation Analysis
+
+## OrderingService Mutation Analysis
+
+### Running PIT
+
+PIT needs every test to pass on the unmutated code. Our defect-exposing tests fail by design, so `pom-pit.xml` (a copy of `pom.xml`) adds `<skipFailingTests>true</skipFailingTests>`:
+
+```
+mvn -f pom-pit.xml clean test-compile org.pitest:pitest-maven:mutationCoverage
+```
+
+The report is written to `target/pit-reports/index.html`. Saved copies: `evidence/mutation/combined-before/` and `evidence/mutation/combined-after/` (open `index.html`; the full list is in `mutations.csv`).
+
+### How to read the results
+
+PIT makes one small change (a *mutant*) to the production code, for example `<=` → `<`, `return x` → `return null`, or deleting a method call. It then reruns the passing tests.
+
+| Status | Meaning | Good or bad? |
+|--------|---------|--------------|
+| KILLED | At least one test failed, so the tests notice this kind of bug | Good |
+| SURVIVED | Every test still passed, so a bug like this would go unnoticed | Investigate |
+| NO_COVERAGE | No passing test even runs this line | Worst: investigate first |
+
+Mutation score is not the goal. Each surviving (or uncovered) mutant is put into one of these groups:
+
+| Group | How to recognise it | What we do |
+|-------|---------------------|------------|
+| Real test gap | A valid test based on the spec would kill it | Add the test |
+| Gap hidden by another defect | A test that kills it exists, but it fails for a different reason, so PIT skips it | Split the assertion so it doesn't depend on the other defect |
+| The mutant is the bug fix | The mutated code matches the specification | Leave it. It confirms the failing test is right |
+| Equivalent | It behaves exactly like the original, so no test can tell them apart | Explain why and leave it |
+
+**Important:** a failing test is invisible to PIT. Because our tests expose defects D1 and D2, some mutants survive or show NO_COVERAGE even though a test for them exists. These are **not** test gaps, and each one is explained below.
+
+### Results
+
+| Class | Before | After |
+|-------|--------|-------|
+| `OrderService` | 5/7 | 6/7 |
+| `InMemoryInventory` | 5/7 | 7/7 |
+| **Ordering total** | **10/14** | **13/14 (93%)** |
+
+#### `OrderService.placeOrder` (7 mutants)
+
+| Line | Code | Mutation | Before | After | Interpretation |
+|------|------|----------|--------|-------|----------------|
+| 23 | `available <= qty` | `<=` → `<` | SURVIVED | **SURVIVED** | **This mutant is the D1 fix.** The code becomes `available < qty`, which is what the spec says. The exact-stock tests that would kill it fail on D1, so PIT skips them. Not a test gap. It is killed once D1 is fixed. |
+| 23 | `available <= qty` | condition negated | KILLED | KILLED | `StockBoundary.unknownProductIsOutOfStock` |
+| 24 | `return OUT_OF_STOCK` | returns `null` | KILLED | KILLED | `StockBoundary.unknownProductIsOutOfStock` |
+| 29 | `inventory.reserve(...)` | call removed | KILLED | KILLED | `StockBoundary.statusFollowsStockBoundary`. Killed only because the tests check the inventory spy and read the stock back; tests that check only the status would let it survive. |
+| 32 | `if (!approved)` | condition negated | KILLED | KILLED | `StockBoundary.statusFollowsStockBoundary` |
+| 33 | `return PAYMENT_DECLINED` | returns `null` | **NO_COVERAGE** | KILLED | **Gap hidden by D2.** Every test that reached the decline branch also checked "stock unchanged", failed on D2, and was skipped. So nothing checked the decline result on its own. **Response:** added `PaymentOutcome.declinedReturnsDeclinedResult`, which checks only the result and passes with or without D2. |
+| 35 | `return ACCEPTED` | returns `null` | KILLED | KILLED | `PaymentOutcome.authorizeGetsCustomerAndQuotedTotal` |
+
+#### `InMemoryInventory.reserve` (7 mutants)
+
+| Line | Code | Mutation | Before | After | Interpretation |
+|------|------|----------|--------|-------|----------------|
+| 6 | `stock.putAll(initial)` | call removed | KILLED | KILLED | Any test that reads stock back |
+| 7 | `return getOrDefault(...)` | returns 0 | KILLED | KILLED | Any test that reads stock back |
+| 10 | `quantity <= 0` | `<=` → `<` | **SURVIVED** | KILLED | **Real gap.** `OrderService` never reserves 0, so the reject-zero rule was never tested. Added `InMemoryInventoryTest.reservingZeroIsRejected`. |
+| 10 | `current < quantity` | `<` → `<=` | **SURVIVED** | KILLED | **Gap hidden by D1.** The mutant rejects reserving exactly the available stock, which is D1 again one layer down. D1 stops every passing test from reaching that case. Added `InMemoryInventoryTest.reservingExactStockLeavesZero`. |
+| 10 | `quantity <= 0` | negated | KILLED | KILLED | `InMemoryInventoryTest.reservingZeroIsRejected` |
+| 10 | `current < quantity` | negated | KILLED | KILLED | `InMemoryInventoryTest.reservingMoreThanStockIsRejectedAndStockUnchanged` |
+| 11 | `current - quantity` | `-` → `+` | KILLED | KILLED | `InMemoryInventoryTest.reservingExactStockLeavesZero` |
+
+### Conclusions
+
+1. **100% coverage was not 100% checking.** JaCoCo reports every line of `OrderService` as covered, but PIT showed the decline result was not checked by any passing test.
+2. **Defects can hide other gaps.** D2 hid the decline-status rule and D1 hid the exact-reserve rule. The fix was a narrower assertion or a lower-level test, not more test cases.
+3. **The last survivor is the defect, not a gap.** Killing `<=` → `<` now would need a test that agrees with D1, which would be a wrong test. 13/14 is the correct result for the code as supplied.
+4. **Interaction oracles matter.** The mutant that removes the `reserve` call (`OrderService` line 29) is killed only because the tests check the inventory spy and the stock state. Tests that check only the returned status would let it survive.
+
 # 9. Defect Analysis and Reporting
 
 ## Pricing Defect: Tax is not charged on shipping
