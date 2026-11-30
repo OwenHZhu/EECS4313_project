@@ -360,6 +360,125 @@ Mutation score is not the goal. Each surviving (or uncovered) mutant is put into
 3. **The last survivor is the defect, not a gap.** Killing `<=` → `<` now would need a test that agrees with D1, which would be a wrong test. 13/14 is the correct result for the code as supplied.
 4. **Interaction oracles matter.** The mutant that removes the `reserve` call (`OrderService` line 29) is killed only because the tests check the inventory spy and the stock state. Tests that check only the returned status would let it survive.
 
+# 8. AI-Assisted Testing Experiment
+
+The prompt and output are in evidence/ai. We used Gemini 4 Hydrogen
+
+For jacoco we used the following commands to test before AI, after AI is added to our suite, and the case where only AI tests are used.
+
+- Before AI: `mvn clean test -Dtest='!*AITest' -Dmaven.test.failure.ignore=true`
+- Only AI: `mvn clean test -Dtest='*AITest' -Dmaven.test.failure.ignore=true`
+- After AI: `mvn clean test -Dmaven.test.failure.ignore=true`
+
+Using PIT command
+-  Before AI: `mvn -f pom-pit.xml clean test-compile org.pitest:pitest-maven:mutationCoverage -DexcludedTestClasses='edu.testing.quickcart.*AITest'`
+- After AI: `mvn -f pom-pit.xml clean test-compile org.pitest:pitest-maven:mutationCoverage`
+- Only AI: `mvn -f pom-pit.xml clean test-compile org.pitest:pitest-maven:mutationCoverage -DexcludedTestClasses='edu.testing.quickcart.PricingServiceTest*,edu.testing.quickcart.OrderServiceTest*,edu.testing.quickcart.OrderServiceIntegrationTest*,edu.testing.quickcart.OrderServicePropertyTest*,edu.testing.quickcart.InMemoryInventoryTest*,edu.testing.quickcart.SmokeTest*'`
+
+
+
+## Jacoco Comparison (Branch, Line, Instruction)
+### Before AI (Original)
+![alt text](/evidence/ai/image-6.png)
+### After AI 
+![alt text](/evidence/ai/image-7.png)
+### Only AI
+![alt text](/evidence/ai/image-8.png)
+
+#### How the AI improved our suite
+- 2 branches and 10 instructions, all from constructor checks
+- CartItem: quantity <= 0 is rejected (for invalid CartItem)
+- Product: negative price is rejected
+- Nothing new in PricingService or OrderService (Already fully covered)
+
+```java
+// --- Input Constraints ---
+
+    @Test
+    @DisplayName("Input constraints: Empty cart, unsupported province, and invalid model inputs throw IllegalArgumentException")
+    void invalidInputsThrowExceptions() {
+        Product valid = new Product("P1", "Book", new BigDecimal("15.00"));
+        List<CartItem> validCart = List.of(new CartItem(valid, 1));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> pricingService.quote(List.of(), CustomerTier.STANDARD, null, "ON", BASE_DATE));
+        assertThrows(IllegalArgumentException.class,
+                () -> pricingService.quote(validCart, CustomerTier.STANDARD, null, "QC", BASE_DATE));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Product("P2", "BadPrice", new BigDecimal("-0.01")));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CartItem(valid, 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CartItem(valid, -2));
+    }
+```
+The last three checks improved coverage. Gemini did not test the risk from section 5, the same product on two lines. 
+
+
+### How the AI performed without our tests
+Seeing how the AI performed without our test suite allows us to see exactly how it compares. 
+
+In PricingService.java it missed 
+```java
+        for (CartItem item : items) {
+            BigDecimal line = item.product().unitPrice().multiply(BigDecimal.valueOf(item.quantity()));
+            if (item.quantity() > 10) { // seeded boundary defect
+                line = line.multiply(BigDecimal.ONE.subtract(BULK_RATE)); 
+            }
+            merchandise = merchandise.add(line);
+        }
+```
+This line
+```java
+ line = line.multiply(BigDecimal.ONE.subtract(BULK_RATE)); 
+```
+The AI did test the bulk discount at qty 9 and 10. But it never used a quantity above 10, so the discount line was not executed. 
+
+
+![alt text](/evidence/ai/image-9.png)
+AI missed 24 of 45 instructions,4 of 4 branches, and 4 of 7 lines, for edu.testing.quickcart.infra InMemoryInventory.java. All misses were in the reserve method. 
+
+```java
+package edu.testing.quickcart.infra;
+import edu.testing.quickcart.service.InventoryService;
+import java.util.*;
+public class InMemoryInventory implements InventoryService {
+    private final Map<String,Integer> stock = new HashMap<>();
+    public InMemoryInventory(Map<String,Integer> initial) { stock.putAll(initial); }
+    public int available(String productId) { return stock.getOrDefault(productId, 0); }
+    public void reserve(String productId, int quantity) {
+        int current = available(productId);
+        if (quantity <= 0 || current < quantity) throw new IllegalArgumentException("cannot reserve");
+        stock.put(productId, current - quantity);
+    }
+}
+```
+It did not test any cases for the reserve method on the real inventory. The mocked tests do check that reserve() is called but never run the real one. Our suite tested everything in edu.testing.quickcart.infra. 
+
+
+
+```java
+package edu.testing.quickcart.model;
+import java.math.BigDecimal;
+import java.util.Objects;
+public record Product(String id, String name, BigDecimal unitPrice) {
+    public Product {
+        Objects.requireNonNull(id); Objects.requireNonNull(name); Objects.requireNonNull(unitPrice);
+        if (id.isBlank() || name.isBlank()) throw new IllegalArgumentException("id/name must be nonblank");
+        if (unitPrice.signum() < 0) throw new IllegalArgumentException("price must be nonnegative");
+    }
+}
+```
+For the model classes, AI handles all CartItem cases, checking that cart item must be positive. For Product.java, it checked all cases where price must be non negative, but missed where id/name must be nonblank.
+
+For model class Coupon.java AI had the same results as our suite, missing the same instructions and branches. 
+
+
+
+## PIT Comparison
+
+
+
 # 9. Defect Analysis and Reporting
 
 ## Pricing Defect: Tax is not charged on shipping
