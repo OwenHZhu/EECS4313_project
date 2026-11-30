@@ -349,6 +349,167 @@ Mutation score is not the goal. Each surviving (or uncovered) mutant is put into
 3. **The last survivor is the defect, not a gap.** Killing `<=` → `<` now would need a test that agrees with D1, which would be a wrong test. 13/14 is the correct result for the code as supplied.
 4. **Interaction oracles matter.** The mutant that removes the `reserve` call (`OrderService` line 29) is killed only because the tests check the inventory spy and the stock state. Tests that check only the returned status would let it survive.
 
+# 7. Property-Based Testing
+
+## Property 2 - A declined payment leaves no trace.
+
+OrderServicePropertyTest tests that whatever the cart and stock levels, a declined payment never changes inventory and reserve() is never called according to specification 4 and 5.
+
+The property version makes a claim about the whole input space and lets jqwik look for a counterexample across it.
+
+- The input space covers every stock situation on purpose, since the property doesn't assume the order gets as far as payment.
+- The oracle is relational, not a stored value. The test compares inventory after the order with a snapshot taken before it.
+- Multi-item carts matter. The defect reserves stock in a loop over all items before calling payment, meaning a one-item example can't tell "nothing was reserved" aprt from "only some items were reserved". With 1-5 products, the property would also catch a half-done fix.
+
+
+# 9. Defect Analysis and Reporting
+
+## Pricing Defect: Tax is not charged on shipping
+
+The location is in PricingService.java on line 44. Tax is calculated from merchandise only.
+
+```java
+public OrderQuote quote(List<CartItem> items, CustomerTier tier, Coupon coupon,
+                        String province, LocalDate orderDate) {
+    Objects.requireNonNull(items); Objects.requireNonNull(tier);
+    Objects.requireNonNull(province); Objects.requireNonNull(orderDate);
+    if (items.isEmpty()) throw new IllegalArgumentException("cart must not be empty");
+
+    BigDecimal merchandise = BigDecimal.ZERO;
+    for (CartItem item : items) {
+        BigDecimal line = item.product().unitPrice().multiply(BigDecimal.valueOf(item.quantity()));
+        if (item.quantity() > 10) { // seeded boundary defect
+            line = line.multiply(BigDecimal.ONE.subtract(BULK_RATE));
+        }
+        merchandise = merchandise.add(line);
+    }
+
+    if (tier == CustomerTier.GOLD) {
+        merchandise = merchandise.multiply(BigDecimal.ONE.subtract(GOLD_RATE));
+    }
+
+    if (coupon != null && isActive(coupon, orderDate)
+            && merchandise.compareTo(COUPON_MINIMUM) >= 0) {
+        merchandise = merchandise.subtract(coupon.amountOff());
+        if (merchandise.signum() < 0) merchandise = BigDecimal.ZERO;
+    }
+
+    BigDecimal shipping = merchandise.compareTo(FREE_SHIPPING_THRESHOLD) > 0
+            ? BigDecimal.ZERO : SHIPPING; // seeded threshold defect
+
+    BigDecimal taxRate = taxRateFor(province);
+    BigDecimal tax = merchandise.multiply(taxRate).setScale(2, RoundingMode.HALF_UP); // seeded tax-base defect
+    merchandise = merchandise.setScale(2, RoundingMode.HALF_UP);
+    shipping = shipping.setScale(2, RoundingMode.HALF_UP);
+    BigDecimal total = merchandise.add(shipping).add(tax).setScale(2, RoundingMode.HALF_UP);
+    return new OrderQuote(merchandise, shipping, tax, total);
+}
+```
+This line is faulty. It only multiplies the merchandise by tax rate, instead of merchandise + shipping
+```java
+BigDecimal tax = merchandise.multiply(taxRate).setScale(2, RoundingMode.HALF_UP); // seeded tax-base defect
+```   
+
+#### Relevant requirement
+Pricing rule 7: Tax is applied to **discounted merchandise plus shipping**. Rates: ON 13%, BC 12%, AB 5%.
+
+#### Reproduction/Steps to reproduce
+1. Create a cart with 1 item and call PricingService.quote() with inputs below
+2. Check the tax and total in the returned quote
+
+#### Inputs/steps
+- Item price $20.00, qty 1
+- Tier STANDARD, no coupon
+- Province ON, date 2026-11-15
+- This is decision table R1
+- quote 1 item at $20.00, qty 1, STANDARD, no coupon, ON, 2026-11-15 (decision table R1)
+
+#### Expected behaviour vs actual behaviour
+
+|          | Merchandise | Shipping | Tax                          | Total |
+|----------|-------------|----------|------------------------------|-------|
+| Expected | 20.00       | 8.99     | (20.00 + 8.99) x 0.13 = 3.77 | 32.76 |
+| Actual   | 20.00       | 8.99     | (20.00 x 0.13) = 2.60        | 31.59 |
+
+#### Automated test or other evidence
+
+PricingServiceTest decision table R1 fails
+
+Using command: mvn test -Dtest='PricingServiceTest#decisionTableRule'
+
+```console
+[ERROR]   PricingServiceTest.decisionTableRule:40 Multiple Failures (2 failures)
+        org.opentest4j.AssertionFailedError: tax ==> expected: <3.77> but was: <2.60>
+        org.opentest4j.AssertionFailedError: total ==> expected: <32.76> but was: <31.59>
+```
+The expected values 3.77 and 32.76 match row R1
+
+#### Potential impact and severity
+
+HIGH impact and HIGH severity because every order under $100 pays shipping, so tax is being undercollected, and the customer sees the wrong total.
+
+## Ordering Defect: Inventory is reserved before payment is authorized
+
+The defect is in `OrderService.placeOrder`, line 29-35. Every cart line is reserved **before** `payment.authorize(...)` is called. When the payment is then declined, the method returns `PAYMENT_DECLINED` but never releases the stock it already took.
+
+```java
+// seeded transactional-order defect: inventory should not change until payment succeeds
+for (CartItem item : items) inventory.reserve(item.product().id(), item.quantity());
+
+boolean approved = payment.authorize(customerId, quote.total());
+if (!approved) {
+        return new OrderResult(OrderResult.Status.PAYMENT_DECLINED, quote, "Payment declined");
+}
+```
+The `reserve` loop should come after the `if (!approved)` check.
+
+#### Relevant requirement
+Ordering rule 4: Inventory is reserved **only after payment authorization succeeds**.
+Ordering rule 5: If payment is declined, inventory must remain unchanged.
+
+#### Reproduction/Steps to reproduce
+1. Build an `InMemoryInventory` with stock `A = 50`.
+2. Use the real `PricingService` and a `PaymentGateway` that declines every payment.
+3. Call `OrderService.placeOrder` with the inputs below.
+4. Check the result status and read the stock back with `available("A")`.
+
+#### Inputs/steps
+- 1 item `A` at $20.00, qty 3 (stock is sufficient)
+- Tier STANDARD, no coupon, province ON
+- Payment gateway returns `false` (declined)
+- This is decision table R3 / concrete case T7
+
+#### Expected behaviour vs actual behaviour
+
+|          | Status           | Stock of A after the call | `reserve` called? |
+|----------|------------------|---------------------------|-------------------|
+| Expected | PAYMENT_DECLINED | 50 (unchanged)            | No                |
+| Actual   | PAYMENT_DECLINED | 47                        | Yes, `reserve("A", 3)` before `authorize` |
+
+The status is correct, so a test that only checks the returned status would miss this defect. It shows up only when the test also checks the inventory state or the call order.
+
+#### Automated test or other evidence
+
+`OrderServiceIntegrationTest.declinedPaymentEndToEnd` fails (real `PricingService` + real `InMemoryInventory`, mocked payment):
+
+Using command: mvn test -Dtest='OrderServiceIntegrationTest#declinedPaymentEndToEnd'
+
+```console
+[ERROR]   OrderServiceIntegrationTest.declinedPaymentEndToEnd:122 expected: <{A=50}> but was: <{A=47}>
+```
+
+The same defect is confirmed by three different kinds of oracle:
+- **State inside the payment call:** `OrderServiceTest$Sequencing.stockUntouchedWhenPaymentIsAttempted` reads stock from inside `authorize` and finds it already reduced: `expected: <{A=10}> but was: <{A=7}>`.
+- **Interaction order:** `Sequencing.authorizeBeforeReserve` (Mockito `InOrder`) and `Sequencing.declinedNeverReserves` (`reserve("A", 3)` was invoked).
+- **Property (jqwik):** `OrderServicePropertyTest.declinedPaymentNeverChangesInventory`, shrunk counterexample qty `[1]`, stock 2: `expected: <{P0=2}> but was: <{P0=1}>`.
+
+All six D2 tests are listed in `ORDERING_TEST_EVIDENCE.md` §9.
+
+#### Potential impact and severity
+
+HIGH impact and HIGH severity. Every declined checkout permanently removes sellable stock, so items show as out of stock while still on the shelf, and customers can be blocked from buying them. If `authorize` throws (timeout, gateway error) instead of returning `false`, the stock is lost with no order at all. Nothing in the system releases these reservations.
+
+
 # 8. AI-Assisted Testing Experiment
 
 The prompt and output are in evidence/ai. We used Gemini 4 Hydrogen
@@ -523,149 +684,3 @@ Mocked inventory was used instead, so it did not test any cases for the reserve 
 #### Trust
 I would not trust the AI on its own, simply because it misses far too much as seen in the screenshots. In addition, it does worse on branch/line/instruction coverage than we did. 
 
-# 9. Defect Analysis and Reporting
-
-## Pricing Defect: Tax is not charged on shipping
-
-The location is in PricingService.java on line 44. Tax is calculated from merchandise only.
-
-```java
-public OrderQuote quote(List<CartItem> items, CustomerTier tier, Coupon coupon,
-                        String province, LocalDate orderDate) {
-    Objects.requireNonNull(items); Objects.requireNonNull(tier);
-    Objects.requireNonNull(province); Objects.requireNonNull(orderDate);
-    if (items.isEmpty()) throw new IllegalArgumentException("cart must not be empty");
-
-    BigDecimal merchandise = BigDecimal.ZERO;
-    for (CartItem item : items) {
-        BigDecimal line = item.product().unitPrice().multiply(BigDecimal.valueOf(item.quantity()));
-        if (item.quantity() > 10) { // seeded boundary defect
-            line = line.multiply(BigDecimal.ONE.subtract(BULK_RATE));
-        }
-        merchandise = merchandise.add(line);
-    }
-
-    if (tier == CustomerTier.GOLD) {
-        merchandise = merchandise.multiply(BigDecimal.ONE.subtract(GOLD_RATE));
-    }
-
-    if (coupon != null && isActive(coupon, orderDate)
-            && merchandise.compareTo(COUPON_MINIMUM) >= 0) {
-        merchandise = merchandise.subtract(coupon.amountOff());
-        if (merchandise.signum() < 0) merchandise = BigDecimal.ZERO;
-    }
-
-    BigDecimal shipping = merchandise.compareTo(FREE_SHIPPING_THRESHOLD) > 0
-            ? BigDecimal.ZERO : SHIPPING; // seeded threshold defect
-
-    BigDecimal taxRate = taxRateFor(province);
-    BigDecimal tax = merchandise.multiply(taxRate).setScale(2, RoundingMode.HALF_UP); // seeded tax-base defect
-    merchandise = merchandise.setScale(2, RoundingMode.HALF_UP);
-    shipping = shipping.setScale(2, RoundingMode.HALF_UP);
-    BigDecimal total = merchandise.add(shipping).add(tax).setScale(2, RoundingMode.HALF_UP);
-    return new OrderQuote(merchandise, shipping, tax, total);
-}
-```
-This line is faulty. It only multiplies the merchandise by tax rate, instead of merchandise + shipping
-```java
-BigDecimal tax = merchandise.multiply(taxRate).setScale(2, RoundingMode.HALF_UP); // seeded tax-base defect
-```   
-
-#### Relevant requirement
-Pricing rule 7: Tax is applied to **discounted merchandise plus shipping**. Rates: ON 13%, BC 12%, AB 5%.
-
-#### Reproduction/Steps to reproduce
-1. Create a cart with 1 item and call PricingService.quote() with inputs below
-2. Check the tax and total in the returned quote
-
-#### Inputs/steps
-- Item price $20.00, qty 1
-- Tier STANDARD, no coupon
-- Province ON, date 2026-11-15
-- This is decision table R1
-- quote 1 item at $20.00, qty 1, STANDARD, no coupon, ON, 2026-11-15 (decision table R1)
-
-#### Expected behaviour vs actual behaviour
-
-|          | Merchandise | Shipping | Tax                          | Total |
-|----------|-------------|----------|------------------------------|-------|
-| Expected | 20.00       | 8.99     | (20.00 + 8.99) x 0.13 = 3.77 | 32.76 |
-| Actual   | 20.00       | 8.99     | (20.00 x 0.13) = 2.60        | 31.59 |
-
-#### Automated test or other evidence
-
-PricingServiceTest decision table R1 fails
-
-Using command: mvn test -Dtest='PricingServiceTest#decisionTableRule'
-
-```console
-[ERROR]   PricingServiceTest.decisionTableRule:40 Multiple Failures (2 failures)
-        org.opentest4j.AssertionFailedError: tax ==> expected: <3.77> but was: <2.60>
-        org.opentest4j.AssertionFailedError: total ==> expected: <32.76> but was: <31.59>
-```
-The expected values 3.77 and 32.76 match row R1
-
-#### Potential impact and severity
-
-HIGH impact and HIGH severity because every order under $100 pays shipping, so tax is being undercollected, and the customer sees the wrong total.
-
-## Ordering Defect: Inventory is reserved before payment is authorized
-
-The defect is in `OrderService.placeOrder`, line 29-35. Every cart line is reserved **before** `payment.authorize(...)` is called. When the payment is then declined, the method returns `PAYMENT_DECLINED` but never releases the stock it already took.
-
-```java
-// seeded transactional-order defect: inventory should not change until payment succeeds
-for (CartItem item : items) inventory.reserve(item.product().id(), item.quantity());
-
-boolean approved = payment.authorize(customerId, quote.total());
-if (!approved) {
-        return new OrderResult(OrderResult.Status.PAYMENT_DECLINED, quote, "Payment declined");
-}
-```
-The `reserve` loop should come after the `if (!approved)` check.
-
-#### Relevant requirement
-Ordering rule 4: Inventory is reserved **only after payment authorization succeeds**.
-Ordering rule 5: If payment is declined, inventory must remain unchanged.
-
-#### Reproduction/Steps to reproduce
-1. Build an `InMemoryInventory` with stock `A = 50`.
-2. Use the real `PricingService` and a `PaymentGateway` that declines every payment.
-3. Call `OrderService.placeOrder` with the inputs below.
-4. Check the result status and read the stock back with `available("A")`.
-
-#### Inputs/steps
-- 1 item `A` at $20.00, qty 3 (stock is sufficient)
-- Tier STANDARD, no coupon, province ON
-- Payment gateway returns `false` (declined)
-- This is decision table R3 / concrete case T7
-
-#### Expected behaviour vs actual behaviour
-
-|          | Status           | Stock of A after the call | `reserve` called? |
-|----------|------------------|---------------------------|-------------------|
-| Expected | PAYMENT_DECLINED | 50 (unchanged)            | No                |
-| Actual   | PAYMENT_DECLINED | 47                        | Yes, `reserve("A", 3)` before `authorize` |
-
-The status is correct, so a test that only checks the returned status would miss this defect. It shows up only when the test also checks the inventory state or the call order.
-
-#### Automated test or other evidence
-
-`OrderServiceIntegrationTest.declinedPaymentEndToEnd` fails (real `PricingService` + real `InMemoryInventory`, mocked payment):
-
-Using command: mvn test -Dtest='OrderServiceIntegrationTest#declinedPaymentEndToEnd'
-
-```console
-[ERROR]   OrderServiceIntegrationTest.declinedPaymentEndToEnd:122 expected: <{A=50}> but was: <{A=47}>
-```
-
-The same defect is confirmed by three different kinds of oracle:
-- **State inside the payment call:** `OrderServiceTest$Sequencing.stockUntouchedWhenPaymentIsAttempted` reads stock from inside `authorize` and finds it already reduced: `expected: <{A=10}> but was: <{A=7}>`.
-- **Interaction order:** `Sequencing.authorizeBeforeReserve` (Mockito `InOrder`) and `Sequencing.declinedNeverReserves` (`reserve("A", 3)` was invoked).
-- **Property (jqwik):** `OrderServicePropertyTest.declinedPaymentNeverChangesInventory`, shrunk counterexample qty `[1]`, stock 2: `expected: <{P0=2}> but was: <{P0=1}>`.
-
-All six D2 tests are listed in `ORDERING_TEST_EVIDENCE.md` §9.
-
-#### Potential impact and severity
-
-HIGH impact and HIGH severity. Every declined checkout permanently removes sellable stock, so items show as out of stock while still on the shelf, and customers can be blocked from buying them. If `authorize` throws (timeout, gateway error) instead of returning `false`, the stock is lost with no order at all. Nothing in the system releases these reservations.
