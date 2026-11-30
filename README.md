@@ -207,12 +207,12 @@ Use decisionTableRule or bccProvince instead of boundary for the other two
 
 # 5. Coverage Analysis
 
-- 93% instruction coverage (35 of 522 instructions missed)
-- 82% branch coverage (9 of 52 branches missed)
+- 94% instruction coverage (30 of 522 instructions missed)
+- 86% branch coverage (7 of 52 branches missed)
 - 100% line coverage (0 of 77 lines missed)
-- every line runs but 9 branches are still missed, so 100% line coverage doesn't mean 100% branch coverage
+- every line runs but 7 branches are still missed, so 100% line coverage doesn't mean 100% branch coverage
 
-![JaCoCo summary for all packages](evidence/coverage/jacoco-summary.png)
+![JaCoCo summary for all packages](evidence/coverage/image-6.png)
 
 ## edu.testing.quickcart.service
 ![JaCoCo coverage for the service package](evidence/coverage/image.png)
@@ -222,22 +222,11 @@ Use decisionTableRule or bccProvince instead of boundary for the other two
 - 100% coverage does not mean correct. Our failing tests found 4 defects in PricingService and 2 in OrderService, even though those lines are all covered
 - The defects were found by boundary values and assertions to match the spec, not by coverage
 ## edu.testing.quickcart.infra
-![JaCoCo coverage for InMemoryInventory](evidence/coverage/image-1.png)
-- InMemoryInventory: missing 2 of 4 branches and 5 of 45 instructions in reserve(),
-```java
-if (quantity <= 0 || current < quantity) throw new IllegalArgumentException("cannot reserve");
-```
-Neither true outcome happens in our tests, so reserve() never throws
+![alt text](/evidence/coverage/image-7.png)
+- InMemoryInventory: full coverage, 4 of 4 branches and 45 of 45 instructions in reserve(),
 
-quantity <= 0 can't be reached through OrderService because CartItem's constructor stops it first
-```java
-public CartItem {
-    Objects.requireNonNull(product);
-    if (quantity <= 0) throw new IllegalArgumentException("quantity must be positive");
-}
-```
 
-current < quantity can be reached through OrderService but no test does it. OrderService checks stock one line at a time
+reserve() is fully covered only because InMemoryInventoryTest calls it directly. No test goes through OrderService with same product on two lines. Calling the inventory directly skips this case. 
 ```java
 for (CartItem item : items) {
         if (inventory.available(item.product().id()) <= item.quantity()) { // seeded exact-stock defect
@@ -245,7 +234,7 @@ for (CartItem item : items) {
 	}
             }
 ```
-
+For example
 - If the same product is on two lines, like 3 + 3 with 5 in stock, each line passes the check by itself since 5 > 3
 - The first reserve(3) leaves 2, then the second reserve(3) hits current < quantity and throws
 - The spec says this should be OUT_OF_STOCK since 6 is more than 5. Instead it throws an exception after the first line was already reserved
@@ -519,3 +508,179 @@ All six D2 tests are listed in `ORDERING_TEST_EVIDENCE.md` §9.
 #### Potential impact and severity
 
 HIGH impact and HIGH severity. Every declined checkout permanently removes sellable stock, so items show as out of stock while still on the shelf, and customers can be blocked from buying them. If `authorize` throws (timeout, gateway error) instead of returning `false`, the stock is lost with no order at all. Nothing in the system releases these reservations.
+
+
+# 8. AI-Assisted Testing Experiment
+
+The prompt and output are in evidence/ai. We used Gemini 4 Hydrogen
+
+For jacoco we used the following commands to test before AI, after AI is added to our suite, and the case where only AI tests are used.
+
+- Before AI: `mvn clean test -Dtest='!*AITest' -Dmaven.test.failure.ignore=true`
+- Only AI: `mvn clean test -Dtest='*AITest' -Dmaven.test.failure.ignore=true`
+- After AI: `mvn clean test -Dmaven.test.failure.ignore=true`
+
+Using PIT command
+-  Before AI: `mvn -f pom-pit.xml clean test-compile org.pitest:pitest-maven:mutationCoverage -DexcludedTestClasses='edu.testing.quickcart.*AITest'`
+- After AI: `mvn -f pom-pit.xml clean test-compile org.pitest:pitest-maven:mutationCoverage`
+- Only AI: `mvn -f pom-pit.xml clean test-compile org.pitest:pitest-maven:mutationCoverage -DexcludedTestClasses='edu.testing.quickcart.PricingServiceTest*,edu.testing.quickcart.OrderServiceTest*,edu.testing.quickcart.OrderServiceIntegrationTest*,edu.testing.quickcart.OrderServicePropertyTest*,edu.testing.quickcart.InMemoryInventoryTest*,edu.testing.quickcart.SmokeTest*'`
+
+
+
+## Jacoco Comparison (Branch, Line, Instruction)
+### Before AI (Original)
+![alt text](/evidence/ai/image-6.png)
+### After AI 
+![alt text](/evidence/ai/image-7.png)
+### Only AI
+![alt text](/evidence/ai/image-8.png)
+
+#### How the AI improved our suite
+- 2 branches and 10 instructions, all from constructor checks
+- CartItem: quantity <= 0 is rejected (for invalid CartItem)
+- Product: negative price is rejected
+- Nothing new in PricingService or OrderService (Already fully covered)
+
+```java
+// --- Input Constraints ---
+
+    @Test
+    @DisplayName("Input constraints: Empty cart, unsupported province, and invalid model inputs throw IllegalArgumentException")
+    void invalidInputsThrowExceptions() {
+        Product valid = new Product("P1", "Book", new BigDecimal("15.00"));
+        List<CartItem> validCart = List.of(new CartItem(valid, 1));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> pricingService.quote(List.of(), CustomerTier.STANDARD, null, "ON", BASE_DATE));
+        assertThrows(IllegalArgumentException.class,
+                () -> pricingService.quote(validCart, CustomerTier.STANDARD, null, "QC", BASE_DATE));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Product("P2", "BadPrice", new BigDecimal("-0.01")));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CartItem(valid, 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CartItem(valid, -2));
+    }
+```
+The last three checks improved coverage. Gemini did not test the risk from section 5, the same product on two lines. The first two checks (empty cart via List.of(), and QC) are redundant since our tests in BCC Test table for Pricing: T4 and T5 cover them.
+
+
+### How the AI performed without our tests
+Seeing how the AI performed without our test suite allows us to see exactly how it compares. 
+
+In PricingService.java it missed 
+```java
+        for (CartItem item : items) {
+            BigDecimal line = item.product().unitPrice().multiply(BigDecimal.valueOf(item.quantity()));
+            if (item.quantity() > 10) { // seeded boundary defect
+                line = line.multiply(BigDecimal.ONE.subtract(BULK_RATE)); 
+            }
+            merchandise = merchandise.add(line);
+        }
+```
+This line
+```java
+ line = line.multiply(BigDecimal.ONE.subtract(BULK_RATE)); 
+```
+The AI did test the bulk discount at qty 9 and 10. But it never used a quantity above 10, so the discount line was not executed. 
+
+
+![alt text](/evidence/ai/image-9.png)
+AI missed 24 of 45 instructions,4 of 4 branches, and 4 of 7 lines, for edu.testing.quickcart.infra InMemoryInventory.java. All misses were in the reserve method. 
+
+```java
+package edu.testing.quickcart.infra;
+import edu.testing.quickcart.service.InventoryService;
+import java.util.*;
+public class InMemoryInventory implements InventoryService {
+    private final Map<String,Integer> stock = new HashMap<>();
+    public InMemoryInventory(Map<String,Integer> initial) { stock.putAll(initial); }
+    public int available(String productId) { return stock.getOrDefault(productId, 0); }
+    public void reserve(String productId, int quantity) {
+        int current = available(productId);
+        if (quantity <= 0 || current < quantity) throw new IllegalArgumentException("cannot reserve");
+        stock.put(productId, current - quantity);
+    }
+}
+```
+It did not test any cases for the reserve method on the real inventory. The mocked tests do check that reserve() is called but never run the real one. Our suite tested everything in edu.testing.quickcart.infra. 
+
+```java
+ @BeforeEach
+    void setUp() {
+        pricingService = mock(PricingService.class);
+        inventoryService = mock(InventoryService.class);
+        paymentGateway = mock(PaymentGateway.class);
+        orderService = new OrderService(pricingService, inventoryService, paymentGateway);
+    }
+    @Test
+    @DisplayName("Spec Ordering #1: Order requesting exact available inventory quantity is valid and accepted")
+    void exactAvailableQuantityIsAccepted() {
+        Product p = new Product("P1", "Laptop", new BigDecimal("1000.00"));
+        List<CartItem> items = List.of(new CartItem(p, 5));
+        OrderQuote quote = new OrderQuote(
+                new BigDecimal("1000.00"), BigDecimal.ZERO, new BigDecimal("130.00"), new BigDecimal("1130.00"));
+
+        when(pricingService.quote(items, CustomerTier.STANDARD, null, "ON", ORDER_DATE)).thenReturn(quote);
+        when(inventoryService.available("P1")).thenReturn(5);
+        when(paymentGateway.authorize(CUSTOMER_ID, new BigDecimal("1130.00"))).thenReturn(true);
+
+        OrderResult result = orderService.placeOrder(
+                CUSTOMER_ID, items, CustomerTier.STANDARD, null, "ON", ORDER_DATE);
+
+        assertEquals(OrderResult.Status.ACCEPTED, result.status());
+        assertEquals(quote, result.quote());
+        verify(inventoryService).reserve("P1", 5);
+    }
+```
+Since the inventory is a mock, verify(inventoryService).reserve("P1", 5); only checks that OrderService called reserve(), but the real InMemoryInventory.reserve() code never runs. 
+
+
+```java
+package edu.testing.quickcart.model;
+import java.math.BigDecimal;
+import java.util.Objects;
+public record Product(String id, String name, BigDecimal unitPrice) {
+    public Product {
+        Objects.requireNonNull(id); Objects.requireNonNull(name); Objects.requireNonNull(unitPrice);
+        if (id.isBlank() || name.isBlank()) throw new IllegalArgumentException("id/name must be nonblank");
+        if (unitPrice.signum() < 0) throw new IllegalArgumentException("price must be nonnegative");
+    }
+}
+```
+For the model classes, AI handles all CartItem cases, checking that cart item must be positive. For Product.java, it checked all cases where price must be non negative, but missed where id/name must be nonblank.
+
+For model class Coupon.java AI had the same results as our suite, missing the same instructions and branches. 
+
+
+
+## PIT Comparison
+
+## Before AI
+![alt text](/evidence/mutation/image.png)
+
+## After AI
+![alt text](/evidence/mutation/image-1.png)
+
+## Only AI
+![alt text](/evidence/mutation/image-2.png)
+
+## Mutants not killed Before AI
+![alt text](/evidence/mutation/image-3.png)
+![alt text](/evidence/mutation/image-5.png)
+## Mutants not killed After AI
+![alt text](/evidence/mutation/image-4.png)
+![alt text](/evidence/mutation/image-6.png)
+- The AI did not kill any previously surviving mutants, the same 5 survive.
+
+## Evaluation
+
+#### Did well
+All 6 defects found without the seeded comment hints, expected values correct, has useful cases checking the constructors that we did not have. 
+
+#### Misleading
+Mocked inventory was used instead, so it did not test any cases for the reserve method on the real inventory, it never ran reserve().
+
+#### Trust
+I would not trust the AI on its own, simply because it misses far too much as seen in the screenshots. In addition, it does worse on branch/line/instruction coverage than we did. 
+

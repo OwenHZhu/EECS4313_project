@@ -1,0 +1,11 @@
+GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED,BRANCH_MISSED,BRANCH_COVERED,LINE_MISSED,LINE_COVERED,COMPLEXITY_MISSED,COMPLEXITY_COVERED,METHOD_MISSED,METHOD_COVERED
+quickcart-testing-project,edu.testing.quickcart.model,Product,5,35,2,4,0,5,2,2,0,1
+quickcart-testing-project,edu.testing.quickcart.model,CustomerTier,0,15,0,0,0,1,0,1,0,1
+quickcart-testing-project,edu.testing.quickcart.model,CartItem,0,19,0,2,0,4,0,2,0,1
+quickcart-testing-project,edu.testing.quickcart.model,Coupon,15,37,3,3,0,6,3,1,0,1
+quickcart-testing-project,edu.testing.quickcart.model,OrderQuote,0,15,0,0,0,1,0,1,0,1
+quickcart-testing-project,edu.testing.quickcart.infra,InMemoryInventory,24,21,4,0,4,3,3,2,1,2
+quickcart-testing-project,edu.testing.quickcart.service,OrderResult.Status,0,21,0,0,0,1,0,1,0,1
+quickcart-testing-project,edu.testing.quickcart.service,OrderResult,0,12,0,0,0,1,0,1,0,1
+quickcart-testing-project,edu.testing.quickcart.service,PricingService,6,201,1,25,1,35,1,18,0,5
+quickcart-testing-project,edu.testing.quickcart.service,OrderService,0,96,0,8,0,15,0,6,0,2
