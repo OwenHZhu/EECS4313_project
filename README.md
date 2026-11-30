@@ -207,12 +207,12 @@ Use decisionTableRule or bccProvince instead of boundary for the other two
 
 # 5. Coverage Analysis
 
-- 93% instruction coverage (35 of 522 instructions missed)
-- 82% branch coverage (9 of 52 branches missed)
+- 94% instruction coverage (30 of 522 instructions missed)
+- 86% branch coverage (7 of 52 branches missed)
 - 100% line coverage (0 of 77 lines missed)
-- every line runs but 9 branches are still missed, so 100% line coverage doesn't mean 100% branch coverage
+- every line runs but 7 branches are still missed, so 100% line coverage doesn't mean 100% branch coverage
 
-![JaCoCo summary for all packages](evidence/coverage/jacoco-summary.png)
+![JaCoCo summary for all packages](evidence/coverage/image-6.png)
 
 ## edu.testing.quickcart.service
 ![JaCoCo coverage for the service package](evidence/coverage/image.png)
@@ -222,22 +222,11 @@ Use decisionTableRule or bccProvince instead of boundary for the other two
 - 100% coverage does not mean correct. Our failing tests found 4 defects in PricingService and 2 in OrderService, even though those lines are all covered
 - The defects were found by boundary values and assertions to match the spec, not by coverage
 ## edu.testing.quickcart.infra
-![JaCoCo coverage for InMemoryInventory](evidence/coverage/image-1.png)
-- InMemoryInventory: missing 2 of 4 branches and 5 of 45 instructions in reserve(),
-```java
-if (quantity <= 0 || current < quantity) throw new IllegalArgumentException("cannot reserve");
-```
-Neither true outcome happens in our tests, so reserve() never throws
+![alt text](/evidence/coverage/image-7.png)
+- InMemoryInventory: full coverage, 4 of 4 branches and 45 of 45 instructions in reserve(),
 
-quantity <= 0 can't be reached through OrderService because CartItem's constructor stops it first
-```java
-public CartItem {
-    Objects.requireNonNull(product);
-    if (quantity <= 0) throw new IllegalArgumentException("quantity must be positive");
-}
-```
 
-current < quantity can be reached through OrderService but no test does it. OrderService checks stock one line at a time
+reserve() is fully covered only because InMemoryInventoryTest calls it directly. No test goes through OrderService with same product on two lines. Calling the inventory directly skips this case. 
 ```java
 for (CartItem item : items) {
         if (inventory.available(item.product().id()) <= item.quantity()) { // seeded exact-stock defect
@@ -245,7 +234,7 @@ for (CartItem item : items) {
 	}
             }
 ```
-
+For example
 - If the same product is on two lines, like 3 + 3 with 5 in stock, each line passes the check by itself since 5 > 3
 - The first reserve(3) leaves 2, then the second reserve(3) hits current < quantity and throws
 - The spec says this should be OUT_OF_STOCK since 6 is more than 5. Instead it throws an exception after the first line was already reserved
@@ -412,7 +401,7 @@ Using PIT command
                 () -> new CartItem(valid, -2));
     }
 ```
-The last three checks improved coverage. Gemini did not test the risk from section 5, the same product on two lines. 
+The last three checks improved coverage. Gemini did not test the risk from section 5, the same product on two lines. The first two checks (empty cart via List.of(), and QC) are redundant since our tests in BCC Test table for Pricing: T4 and T5 cover them.
 
 
 ### How the AI performed without our tests
@@ -455,6 +444,35 @@ public class InMemoryInventory implements InventoryService {
 ```
 It did not test any cases for the reserve method on the real inventory. The mocked tests do check that reserve() is called but never run the real one. Our suite tested everything in edu.testing.quickcart.infra. 
 
+```java
+ @BeforeEach
+    void setUp() {
+        pricingService = mock(PricingService.class);
+        inventoryService = mock(InventoryService.class);
+        paymentGateway = mock(PaymentGateway.class);
+        orderService = new OrderService(pricingService, inventoryService, paymentGateway);
+    }
+    @Test
+    @DisplayName("Spec Ordering #1: Order requesting exact available inventory quantity is valid and accepted")
+    void exactAvailableQuantityIsAccepted() {
+        Product p = new Product("P1", "Laptop", new BigDecimal("1000.00"));
+        List<CartItem> items = List.of(new CartItem(p, 5));
+        OrderQuote quote = new OrderQuote(
+                new BigDecimal("1000.00"), BigDecimal.ZERO, new BigDecimal("130.00"), new BigDecimal("1130.00"));
+
+        when(pricingService.quote(items, CustomerTier.STANDARD, null, "ON", ORDER_DATE)).thenReturn(quote);
+        when(inventoryService.available("P1")).thenReturn(5);
+        when(paymentGateway.authorize(CUSTOMER_ID, new BigDecimal("1130.00"))).thenReturn(true);
+
+        OrderResult result = orderService.placeOrder(
+                CUSTOMER_ID, items, CustomerTier.STANDARD, null, "ON", ORDER_DATE);
+
+        assertEquals(OrderResult.Status.ACCEPTED, result.status());
+        assertEquals(quote, result.quote());
+        verify(inventoryService).reserve("P1", 5);
+    }
+```
+Since the inventory is a mock, verify(inventoryService).reserve("P1", 5); only checks that OrderService called reserve(), but the real InMemoryInventory.reserve() code never runs. 
 
 
 ```java
@@ -477,7 +495,33 @@ For model class Coupon.java AI had the same results as our suite, missing the sa
 
 ## PIT Comparison
 
+## Before AI
+![alt text](/evidence/mutation/image.png)
 
+## After AI
+![alt text](/evidence/mutation/image-1.png)
+
+## Only AI
+![alt text](/evidence/mutation/image-2.png)
+
+## Mutants not killed Before AI
+![alt text](/evidence/mutation/image-3.png)
+![alt text](/evidence/mutation/image-5.png)
+## Mutants not killed After AI
+![alt text](/evidence/mutation/image-4.png)
+![alt text](/evidence/mutation/image-6.png)
+- The AI did not kill any previously surviving mutants, the same 5 survive.
+
+## Evaluation
+
+#### Did well
+All 6 defects found without the seeded comment hints, expected values correct, has useful cases checking the constructors that we did not have. 
+
+#### Misleading
+Mocked inventory was used instead, so it did not test any cases for the reserve method on the real inventory, it never ran reserve().
+
+#### Trust
+I would not trust the AI on its own, simply because it misses far too much as seen in the screenshots. In addition, it does worse on branch/line/instruction coverage than we did. 
 
 # 9. Defect Analysis and Reporting
 
